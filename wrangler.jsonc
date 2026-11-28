@@ -21,8 +21,9 @@
 	"hyperdrive": [
 		{
 			"binding": "HYPERDRIVE",
-			// Thay bằng id lấy từ: npx wrangler hyperdrive create abms --connection-string="<DIRECT_URL của Neon>"
-			"id": "2317d9661587421fa947d9f59959881a",
+			// PRODUCTION: Hyperdrive "abms-main" → nhánh `main` của Neon (dữ liệu thật).
+			// Tạo bằng: npx wrangler hyperdrive create abms-main --connection-string="<DIRECT_URL nhánh main>"
+			"id": "13721c6c9348426ca8b48cd4b5f68502",
 			// Chuỗi kết nối GIẢ (không phải database thật, không chứa mật khẩu). Wrangler bắt buộc có
 			// một chuỗi local cho binding Hyperdrive mỗi khi khởi động proxy local — `opennextjs-cloudflare
 			// deploy` (bước deploy trên Cloudflare Workers Builds) cũng làm vậy dù không truy vấn gì.
@@ -32,9 +33,8 @@
 		}
 	],
 	// Bản preview (build của nhánh không phải production, vd. nhánh của pull request) cần khối
-	// "previews" riêng. Hiện chỉ có MỘT database Neon (dùng để test) nên preview dùng chung
-	// Hyperdrive với production. Khi có database/branch Neon riêng cho preview, tạo Hyperdrive mới
-	// và thay id bên dưới để preview không đụng dữ liệu thật.
+	// "previews" riêng. Preview dùng Hyperdrive trỏ tới nhánh TESTING của Neon, tách khỏi production
+	// (nhánh `main`) để build thử/preview không đụng dữ liệu thật.
 	"previews": {
 		"hyperdrive": [
 			{
