@@ -1,10 +1,7 @@
 import Link from "next/link";
 import { addDays, formatVnDateTime, vnDateKey, VN_TIME_ZONE } from "@/lib/datetime";
-import {
-  ORDER_STATUS_LABEL,
-  RENTAL_TIMELINE_STYLE,
-  type RentalTimelineTone,
-} from "@/lib/labels";
+import { buildBranchColorMap, type BranchColor } from "@/lib/branch-colors";
+import { ORDER_STATUS_LABEL } from "@/lib/labels";
 import {
   countLanes,
   DAYS_IN_WEEK,
@@ -17,24 +14,28 @@ const WEEKDAY_LABELS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "
 /** Cột nhãn máy + 7 cột ngày. */
 const GRID_COLUMNS = `11rem repeat(${DAYS_IN_WEEK}, minmax(7rem, 1fr))`;
 const MAINTENANCE_TINT = "bg-yellow-50";
+const FALLBACK_COLOR: BranchColor = { bg: "#EEECE6", border: "#CFCBC0", text: "#4A4842" };
 
 type Bar = TimelineBar<TimelineBookingRow>;
 
 /**
  * Bảng lịch tuần: mỗi máy một dòng (nhóm theo dòng máy), mỗi lượt thuê là một thanh
- * trải qua các ngày thuê, tô màu theo trạng thái đơn. Chỉ đọc — bấm thanh để mở đơn.
+ * trải qua các ngày thuê, tô màu theo cơ sở của đơn (kèm cảnh báo đỏ nếu máy không thuộc cơ sở đó). Chỉ đọc — bấm thanh để mở đơn.
  */
 export function CameraTimeline({
   weekStart,
   cameras,
   bookings,
+  branches,
   now = new Date(),
 }: {
   weekStart: Date;
   cameras: TimelineCamera[];
   bookings: TimelineBookingRow[];
+  branches: { id: string; createdAt: Date }[];
   now?: Date;
 }) {
+  const branchColors = buildBranchColorMap(branches);
   const barsByCamera = layoutTimelineBars(bookings, weekStart);
   const days = Array.from({ length: DAYS_IN_WEEK }, (_, index) => addDays(weekStart, index));
   const todayKey = vnDateKey(now);
@@ -68,6 +69,7 @@ export function CameraTimeline({
             days={days}
             todayKey={todayKey}
             startsModelGroup={index > 0 && cameras[index - 1].cameraModel.name !== camera.cameraModel.name}
+            branchColors={branchColors}
             now={now}
           />
         ))}
@@ -91,6 +93,7 @@ function CameraRow({
   days,
   todayKey,
   startsModelGroup,
+  branchColors,
   now,
 }: {
   camera: TimelineCamera;
@@ -98,6 +101,7 @@ function CameraRow({
   days: Date[];
   todayKey: string;
   startsModelGroup: boolean;
+  branchColors: Map<string, BranchColor>;
   now: Date;
 }) {
   const lanes = countLanes(bars);
@@ -136,29 +140,49 @@ function CameraRow({
       ))}
 
       {bars?.map((bar) => (
-        <BookingBar key={`${bar.booking.order.id}-${bar.lane}`} bar={bar} now={now} />
+        <BookingBar
+          key={`${bar.booking.order.id}-${bar.lane}`}
+          bar={bar}
+          camera={camera}
+          color={branchColors.get(bar.booking.order.branchId) ?? FALLBACK_COLOR}
+          now={now}
+        />
       ))}
     </div>
   );
 }
 
-function BookingBar({ bar, now }: { bar: Bar; now: Date }) {
+function BookingBar({
+  bar,
+  camera,
+  color,
+  now,
+}: {
+  bar: Bar;
+  camera: TimelineCamera;
+  color: BranchColor;
+  now: Date;
+}) {
   const { booking, startCol, span, lane, continuesBefore, continuesAfter } = bar;
   const { order } = booking;
-  const tone = pickTone(order.status, booking.returnDueAt, now);
-  const style = RENTAL_TIMELINE_STYLE[tone];
+  const wrongBranch = camera.branchId !== order.branchId;
 
   return (
     <Link
       href={`/orders/${order.id}`}
-      title={buildTooltip(booking, style.label)}
-      className={`z-10 m-0.5 flex items-center overflow-hidden border px-2 py-1 text-xs hover:brightness-95 ${
-        style.className
-      } ${continuesBefore ? "rounded-l-none border-l-0" : "rounded-l"} ${
-        continuesAfter ? "rounded-r-none border-r-0" : "rounded-r"
-      }`}
-      style={{ gridColumn: `${startCol + 1} / span ${span}`, gridRow: lane + 1 }}
+      title={buildTooltip(booking, wrongBranch, now)}
+      className={`z-10 m-0.5 flex items-center gap-1 overflow-hidden border px-2 py-1 text-xs hover:brightness-95 ${
+        continuesBefore ? "rounded-l-none border-l-0" : "rounded-l"
+      } ${continuesAfter ? "rounded-r-none border-r-0" : "rounded-r"}`}
+      style={{
+        gridColumn: `${startCol + 1} / span ${span}`,
+        gridRow: lane + 1,
+        backgroundColor: color.bg,
+        borderColor: color.border,
+        color: color.text,
+      }}
     >
+      {wrongBranch && <WarningIcon />}
       <span className="truncate">
         {continuesBefore && "◀ "}
         {buildLabel(booking)}
@@ -168,13 +192,25 @@ function BookingBar({ bar, now }: { bar: Bar; now: Date }) {
   );
 }
 
-function pickTone(
-  status: TimelineBookingRow["order"]["status"],
-  returnDueAt: Date,
-  now: Date
-): RentalTimelineTone {
-  if (status === "RENTING" && returnDueAt.getTime() < now.getTime()) return "OVERDUE";
-  return status in RENTAL_TIMELINE_STYLE ? (status as RentalTimelineTone) : "COMPLETED";
+/** Biểu tượng cảnh báo đỏ: máy đang không thuộc cơ sở của đơn thuê. */
+export function WarningIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="#dc2626"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-label="Máy không thuộc cơ sở của đơn"
+      className="shrink-0"
+    >
+      <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9v4M12 17h.01" />
+    </svg>
+  );
 }
 
 function buildLabel({ order }: TimelineBookingRow): string {
@@ -183,10 +219,13 @@ function buildLabel({ order }: TimelineBookingRow): string {
   return notes ? `${name} · ${notes}` : name;
 }
 
-function buildTooltip(booking: TimelineBookingRow, toneLabel: string): string {
+function buildTooltip(booking: TimelineBookingRow, wrongBranch: boolean, now: Date): string {
   const { order } = booking;
+  const overdue = order.status === "RENTING" && booking.returnDueAt.getTime() < now.getTime();
   return [
-    `${order.orderCode} — ${ORDER_STATUS_LABEL[order.status]}${toneLabel === "Trễ hạn trả" ? " (trễ hạn trả)" : ""}`,
+    `${order.orderCode} — ${ORDER_STATUS_LABEL[order.status]}${overdue ? " (trễ hạn trả)" : ""}`,
+    `Cơ sở: ${order.branch.name}`,
+    wrongBranch ? "⚠ Máy không thuộc cơ sở của đơn này" : null,
     buildLabel(booking),
     `Nhận: ${formatVnDateTime(booking.start)}`,
     `Hạn trả: ${formatVnDateTime(booking.returnDueAt)}`,

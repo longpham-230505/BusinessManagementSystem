@@ -1,4 +1,5 @@
 import { FlashMessages, type FlashSearchParams } from "@/components/flash-messages";
+import { ConfirmDeleteButton } from "@/components/confirm-delete-button";
 import { Field, SelectField, SubmitButton, TABLE_WRAPPER_CLASS } from "@/components/form-fields";
 import { formatDateOnly, VN_TIME_ZONE, vnDateInputValue } from "@/lib/datetime";
 import { formatVnd } from "@/lib/money";
@@ -152,12 +153,13 @@ export default async function FilmInventoryPage({
                     </form>
                   </td>
                   <td className="p-3">
-                    <form action={deleteFilmBatchAction}>
-                      <input type="hidden" name="batchId" value={batch.id} />
-                      <button className="text-red-700" title="Chỉ xóa được lô chưa từng dùng">
-                        Xóa
-                      </button>
-                    </form>
+                    <ConfirmDeleteButton
+                      action={deleteFilmBatchAction}
+                      fields={{ batchId: batch.id }}
+                      title="Xóa lô phim"
+                      message="Bạn có chắc chắn muốn xóa lô nhập này không?"
+                      buttonTitle="Chỉ xóa được lô chưa từng dùng"
+                    />
                   </td>
                 </tr>
               ))}
