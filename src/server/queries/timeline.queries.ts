@@ -8,13 +8,14 @@ import { prisma } from "@/server/db";
 export async function loadCameraTimeline(weekStart: Date) {
   const weekEnd = addDays(weekStart, DAYS_IN_WEEK);
 
-  const [cameras, rentalItems] = await Promise.all([
+  const [cameras, rentalItems, branches] = await Promise.all([
     prisma.cameraInstance.findMany({
       where: { deletedAt: null, active: true, status: { not: CameraInstanceStatus.RETIRED } },
       select: {
         id: true,
         assetCode: true,
         status: true,
+        branchId: true,
         cameraModel: { select: { name: true } },
       },
     }),
@@ -44,6 +45,8 @@ export async function loadCameraTimeline(weekStart: Date) {
             orderCode: true,
             status: true,
             notes: true,
+            branchId: true,
+            branch: { select: { name: true } },
             customer: { select: { name: true, contactChannel: true } },
             rentalDetail: {
               select: { pickupAt: true, returnDueAt: true, returnedAt: true, rentalDays: true },
@@ -51,6 +54,11 @@ export async function loadCameraTimeline(weekStart: Date) {
           },
         },
       },
+    }),
+    // Lấy cả cơ sở đã xóa để màu của các cơ sở còn lại không bị đổi.
+    prisma.branch.findMany({
+      select: { id: true, name: true, createdAt: true, deletedAt: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
   ]);
 
@@ -77,7 +85,7 @@ export async function loadCameraTimeline(weekStart: Date) {
     ];
   });
 
-  return { cameras, bookings };
+  return { cameras, bookings, branches };
 }
 
 export type TimelineCamera = Awaited<ReturnType<typeof loadCameraTimeline>>["cameras"][number];

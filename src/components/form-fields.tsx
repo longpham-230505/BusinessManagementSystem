@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ConfirmDeleteButton } from "@/components/confirm-delete-button";
 import { setMasterDataDeleted } from "@/server/master-data";
 
 const INPUT_CLASS = "w-full rounded border border-line px-3 py-2";
@@ -107,11 +108,7 @@ export function SubmitButton({
 /** Nút "Xóa" (xóa mềm) dùng chung cho mọi loại dữ liệu nền. */
 export function SoftDeleteForm({ entity, id }: { entity: string; id: string }) {
   return (
-    <form action={setMasterDataDeleted}>
-      <input type="hidden" name="entity" value={entity} />
-      <input type="hidden" name="id" value={id} />
-      <button className="text-red-700">Xóa</button>
-    </form>
+    <ConfirmDeleteButton action={setMasterDataDeleted} fields={{ entity, id }} />
   );
 }
 

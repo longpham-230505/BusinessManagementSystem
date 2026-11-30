@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { addDays, parseWeekParam, VN_TIME_ZONE, vnDateKey } from "@/lib/datetime";
-import { RENTAL_TIMELINE_STYLE } from "@/lib/labels";
+import { buildBranchColorMap } from "@/lib/branch-colors";
 import { loadCameraTimeline } from "@/server/queries/timeline.queries";
-import { CameraTimeline } from "./_components/camera-timeline";
+import { CameraTimeline, WarningIcon } from "./_components/camera-timeline";
 
 const NAV_BUTTON_CLASS = "rounded border border-line px-3 py-1.5 text-sm hover:bg-ink/5";
 
@@ -26,7 +26,7 @@ export default async function DashboardPage({
   const { week } = await searchParams;
   const weekStart = parseWeekParam(week);
   const weekEnd = addDays(weekStart, 6);
-  const { cameras, bookings } = await loadCameraTimeline(weekStart);
+  const { cameras, bookings, branches } = await loadCameraTimeline(weekStart);
 
   return (
     <div className="mx-auto max-w-7xl space-y-4">
@@ -65,23 +65,41 @@ export default async function DashboardPage({
         </form>
       </nav>
 
-      <Legend />
+      <Legend branches={branches} />
 
-      <CameraTimeline weekStart={weekStart} cameras={cameras} bookings={bookings} />
+      <CameraTimeline weekStart={weekStart} cameras={cameras} bookings={bookings} branches={branches} />
     </div>
   );
 }
 
-function Legend() {
+function Legend({
+  branches,
+}: {
+  branches: { id: string; name: string; createdAt: Date; deletedAt: Date | null }[];
+}) {
+  const colors = buildBranchColorMap(branches);
   return (
-    <ul className="flex flex-wrap gap-2 text-xs">
-      {Object.values(RENTAL_TIMELINE_STYLE).map((style) => (
-        <li key={style.label} className={`rounded border px-2 py-0.5 ${style.className}`}>
-          {style.label}
-        </li>
-      ))}
+    <ul className="flex flex-wrap items-center gap-2 text-xs">
+      {branches
+        .filter((branch) => !branch.deletedAt)
+        .map((branch) => {
+          const color = colors.get(branch.id)!;
+          return (
+            <li
+              key={branch.id}
+              className="rounded border px-2 py-0.5"
+              style={{ backgroundColor: color.bg, borderColor: color.border, color: color.text }}
+            >
+              {branch.name}
+            </li>
+          );
+        })}
       <li className="rounded border border-yellow-300 bg-yellow-50 px-2 py-0.5 text-yellow-900">
         Máy đang bảo trì
+      </li>
+      <li className="flex items-center gap-1 text-ink/70">
+        <WarningIcon />
+        Máy không thuộc cơ sở của đơn
       </li>
     </ul>
   );
