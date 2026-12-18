@@ -57,7 +57,7 @@ export async function loadCameraTimeline(weekStart: Date) {
     }),
     // Lấy cả cơ sở đã xóa để màu của các cơ sở còn lại không bị đổi.
     prisma.branch.findMany({
-      select: { id: true, name: true, createdAt: true, deletedAt: true },
+      select: { id: true, name: true, color: true, createdAt: true, deletedAt: true },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
   ]);

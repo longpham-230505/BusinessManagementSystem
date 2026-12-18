@@ -1,6 +1,8 @@
 import { CameraInstanceStatus, TransactionType } from "@prisma/client";
 import type { FormReader } from "@/lib/form-reader";
+import { isBranchColorKey } from "@/lib/branch-colors";
 import { prisma } from "@/server/db";
+import { BusinessRuleError } from "@/server/errors";
 import { createCustomer, type CustomerData } from "@/server/services/customer.service";
 import {
   updateCameraInstance,
@@ -31,6 +33,15 @@ const settingsEditPath = (entity: string) => (id: string) =>
 /** Giá trị cột `deleted_at`: null khi khôi phục, thời điểm hiện tại khi xóa mềm. */
 const deletedAtValue = (restore: boolean) => (restore ? null : new Date());
 
+/** Màu cơ sở: có thể để trống (giữ nguyên / tự gán), nếu có thì phải thuộc bảng màu. */
+function readBranchColor(form: FormReader): string | null {
+  const color = form.text("color");
+  if (color !== null && !isBranchColorKey(color)) {
+    throw new BusinessRuleError("Màu hiển thị không hợp lệ.");
+  }
+  return color;
+}
+
 const branch: MasterDataEntity = {
   redirectTo: SETTINGS_PATH,
   editPath: settingsEditPath("branch"),
@@ -39,6 +50,7 @@ const branch: MasterDataEntity = {
       name: form.requiredText("name", "Tên cơ sở"),
       address: form.text("address"),
       notes: form.text("notes"),
+      color: readBranchColor(form),
     };
     return id
       ? prisma.branch.update({ where: { id }, data })

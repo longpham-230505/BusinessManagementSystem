@@ -133,6 +133,8 @@ model Branch {
   name      String    @db.VarChar(255)
   address   String?   @db.Text
   notes     String?   @db.Text
+  /// Khóa màu hiển thị trên timeline dashboard (xem src/lib/branch-colors.ts).
+  color     String?   @db.VarChar(20)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz
 

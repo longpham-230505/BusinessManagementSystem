@@ -32,7 +32,7 @@ export function CameraTimeline({
   weekStart: Date;
   cameras: TimelineCamera[];
   bookings: TimelineBookingRow[];
-  branches: { id: string; createdAt: Date }[];
+  branches: { id: string; createdAt: Date; color: string | null }[];
   now?: Date;
 }) {
   const branchColors = buildBranchColorMap(branches);

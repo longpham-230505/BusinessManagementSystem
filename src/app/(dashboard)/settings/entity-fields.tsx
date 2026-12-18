@@ -6,6 +6,7 @@ import type {
   TransactionCategory,
 } from "@prisma/client";
 import { CheckboxField, Field, SelectField } from "@/components/form-fields";
+import { BranchColorPicker } from "./branch-color-picker";
 
 /**
  * Các trường của từng loại dữ liệu nền trong Cài đặt. Mỗi component dùng chung cho
@@ -18,12 +19,20 @@ function ActiveCheckbox({ active = true }: { active?: boolean }) {
   return <CheckboxField name="active" label="Đang sử dụng" defaultChecked={active} />;
 }
 
-export function BranchFields({ branch }: { branch?: Branch }) {
+export function BranchFields({
+  branch,
+  defaultColor,
+}: {
+  branch?: Branch;
+  /** Màu chọn sẵn khi thêm cơ sở mới (khi sửa dùng màu đang lưu). */
+  defaultColor?: string;
+}) {
   return (
     <>
       <Field name="name" label="Tên cơ sở" required defaultValue={branch?.name} />
       <Field name="address" label="Địa chỉ" defaultValue={branch?.address ?? undefined} />
       <Field name="notes" label="Ghi chú" defaultValue={branch?.notes ?? undefined} />
+      <BranchColorPicker defaultValue={branch ? branch.color : defaultColor} />
     </>
   );
 }

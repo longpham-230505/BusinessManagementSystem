@@ -4,6 +4,7 @@ import {
   type FlashSearchParams,
 } from "@/components/flash-messages";
 import { RowActions, SubmitButton } from "@/components/form-fields";
+import { buildBranchColorMap, firstUnusedBranchColorKey } from "@/lib/branch-colors";
 import { formatVnd } from "@/lib/money";
 import { saveMasterData } from "@/server/master-data";
 import {
@@ -38,6 +39,8 @@ export default async function SettingsPage({
     searchParams,
   ]);
 
+  const branchColors = buildBranchColorMap(branches);
+
   return (
     <div className="mx-auto max-w-6xl space-y-10">
       <header>
@@ -48,7 +51,7 @@ export default async function SettingsPage({
 
       <SettingsSection>
         <EntityForm title="Cơ sở mới" entity="branch">
-          <BranchFields />
+          <BranchFields defaultColor={firstUnusedBranchColorKey(branches.map((b) => b.color))} />
         </EntityForm>
         <EntityList
           title="Cơ sở"
@@ -56,7 +59,16 @@ export default async function SettingsPage({
           items={branches}
           render={(branch) => (
             <>
-              <b>{branch.name}</b>
+              <b className="flex items-center gap-2">
+                <span
+                  className="inline-block h-3 w-3 rounded-sm border"
+                  style={{
+                    backgroundColor: branchColors.get(branch.id)?.bg,
+                    borderColor: branchColors.get(branch.id)?.border,
+                  }}
+                />
+                {branch.name}
+              </b>
               <span>{branch.address ?? "Chưa có địa chỉ"}</span>
             </>
           )}
