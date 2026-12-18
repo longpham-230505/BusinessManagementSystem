@@ -107,13 +107,18 @@ async function handleOrderEvent(
 ) {
   const form = new FormReader(formData);
   const detailPath = orderDetailPath(String(formData.get("orderId") ?? ""));
+  // Đơn đang xử lý dở (nếu người dùng mở đơn này từ một thông báo lỗi của đơn khác).
+  const from = form.text("from");
+  const extraQuery: Record<string, string> = from ? { from } : {};
 
   const result = await attempt(() =>
     runEvent(form.requiredText("orderId", "Đơn hàng"), form)
   );
-  if (!result.ok) redirectWithError(detailPath, result.message);
+  if (!result.ok) {
+    redirectWithError(detailPath, result.message, result.relatedOrder, extraQuery);
+  }
 
-  redirectWithNotice(detailPath, successNotice, [ORDERS_PATH]);
+  redirectWithNotice(detailPath, successNotice, [ORDERS_PATH], extraQuery);
 }
 
 export async function receiveBookingDepositAction(formData: FormData) {
@@ -148,6 +153,7 @@ export async function returnRentalAction(formData: FormData) {
     returnRental({
       orderId,
       returnBranchId: form.requiredText("returnBranchId", "Cơ sở nhận máy"),
+      at: form.requiredDateTime("returnedAt", "Thời điểm trả máy"),
     })
   );
 }

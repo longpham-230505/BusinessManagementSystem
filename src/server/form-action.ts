@@ -1,6 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
-import { toUserMessage } from "@/server/errors";
+import { relatedOrderOf, toUserMessage, type RelatedOrder } from "@/server/errors";
 
 /**
  * Helper dùng chung cho các Server Action xử lý form.
@@ -16,7 +16,7 @@ import { toUserMessage } from "@/server/errors";
  */
 
 export type Attempt<T> =
-  { ok: true; value: T } | { ok: false; message: string };
+  { ok: true; value: T } | { ok: false; message: string; relatedOrder?: RelatedOrder };
 
 /** Chạy `work`, trả về kết quả hoặc thông điệp lỗi thân thiện thay vì ném lỗi. */
 export async function attempt<T>(work: () => Promise<T>): Promise<Attempt<T>> {
@@ -25,7 +25,7 @@ export async function attempt<T>(work: () => Promise<T>): Promise<Attempt<T>> {
   } catch (error) {
     // Nếu là lỗi điều hướng nội bộ của Next.js (redirect, notFound...) thì ném lại.
     unstable_rethrow(error);
-    return { ok: false, message: toUserMessage(error) };
+    return { ok: false, message: toUserMessage(error), relatedOrder: relatedOrderOf(error) };
   }
 }
 
@@ -37,15 +37,29 @@ function pathWithQuery(path: string, query: Record<string, string>): string {
 export function redirectWithNotice(
   path: string,
   notice: string,
-  alsoRevalidate: string[] = []
+  alsoRevalidate: string[] = [],
+  extraQuery: Record<string, string> = {}
 ): never {
   for (const pathToRevalidate of [path, ...alsoRevalidate]) {
     revalidatePath(pathToRevalidate);
   }
-  redirect(pathWithQuery(path, { notice }));
+  redirect(pathWithQuery(path, { notice, ...extraQuery }));
 }
 
-/** Chuyển về `path` kèm thông báo lỗi. */
-export function redirectWithError(path: string, message: string): never {
-  redirect(pathWithQuery(path, { error: message }));
+/**
+ * Chuyển về `path` kèm thông báo lỗi. Nếu lỗi liên quan đến một đơn khác (`relatedOrder`),
+ * kèm cả đơn đó để giao diện biến mã đơn trong thông báo thành đường dẫn.
+ */
+export function redirectWithError(
+  path: string,
+  message: string,
+  relatedOrder?: RelatedOrder,
+  extraQuery: Record<string, string> = {}
+): never {
+  const query: Record<string, string> = { error: message, ...extraQuery };
+  if (relatedOrder) {
+    query.errorOrderId = relatedOrder.orderId;
+    query.errorOrderCode = relatedOrder.orderCode;
+  }
+  redirect(pathWithQuery(path, query));
 }

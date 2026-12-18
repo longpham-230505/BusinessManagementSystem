@@ -11,6 +11,7 @@ import { formatVnDateTime } from "@/lib/datetime";
 import { ORDER_STATUS_LABEL } from "@/lib/labels";
 import { formatVnd } from "@/lib/money";
 import { calculateOverdueDays } from "@/lib/rental-days";
+import { prisma } from "@/server/db";
 import { listBranches } from "@/server/queries/master-data.queries";
 import {
   findRentalOrderDetail,
@@ -50,10 +51,14 @@ export async function RentalOrderView({
     : [];
 
   const overdueDays = findOverdueDays(order);
+  const from = await resolveFromOrder(flash.from, order.id);
+  const back = from
+    ? { href: `/orders/${from.id}`, label: from.orderCode }
+    : { href: "/orders", label: "Đơn hàng" };
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <BackLink href="/orders" label="Đơn hàng" />
+      <BackLink href={back.href} label={back.label} />
 
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -73,7 +78,7 @@ export async function RentalOrderView({
         )}
       </header>
 
-      <FlashMessages notice={flash.notice} error={flash.error} />
+      <FlashMessages {...flash} currentOrderId={order.id} />
       {maintenanceCodes.length > 0 && (
         <Alert tone="warning">
           Cảnh báo: {maintenanceCodes.join(", ")} đang ở trạng thái bảo trì.
@@ -108,7 +113,7 @@ export async function RentalOrderView({
         ]}
       />
 
-      <LifecyclePanel order={order} branches={branches} />
+      <LifecyclePanel from={from?.id} order={order} branches={branches} />
     </div>
   );
 }
@@ -169,4 +174,15 @@ function CamerasCard({ order }: { order: RentalOrderDetail }) {
       ))}
     </section>
   );
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Đơn đang xử lý dở mà người dùng đã rời đi để xử lý đơn này (tham số `?from=`). */
+async function resolveFromOrder(from: string | undefined, currentId: string) {
+  if (!from || from === currentId || !UUID_PATTERN.test(from)) return null;
+  return prisma.order.findFirst({
+    where: { id: from, deletedAt: null },
+    select: { id: true, orderCode: true },
+  });
 }

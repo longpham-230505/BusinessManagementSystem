@@ -1,4 +1,5 @@
 import type { OrderStatus } from "@prisma/client";
+import { toVnDateTimeLocal } from "@/lib/datetime";
 import { DEPOSIT_KIND_LABEL } from "@/lib/labels";
 import { formatVnd } from "@/lib/money";
 import {
@@ -21,9 +22,12 @@ type Branch = { id: string; name: string };
 export function LifecyclePanel({
   order,
   branches,
+  from,
 }: {
   order: RentalOrderDetail;
   branches: Branch[];
+  /** Đơn đang xử lý dở (nếu mở đơn này từ thông báo lỗi của đơn khác). */
+  from?: string;
 }) {
   const canCancel = !FINISHED_STATUSES.includes(order.status);
 
@@ -33,20 +37,27 @@ export function LifecyclePanel({
 
       {order.status === "PENDING_BOOKING_DEPOSIT" && (
         <BookingDepositForm
+          from={from}
           orderId={order.id}
           defaultAmount={suggestBookingDeposit(order)}
         />
       )}
-      {order.status === "BOOKED" && <StartRentalForm orderId={order.id} />}
+      {order.status === "BOOKED" && <StartRentalForm orderId={order.id} from={from} />}
       {order.status === "RENTING" && (
-        <ReturnRentalForm orderId={order.id} branches={branches} />
+        <ReturnRentalForm
+          from={from}
+          orderId={order.id}
+          branches={branches}
+          overdue={!!order.rentalDetail && order.rentalDetail.returnDueAt.getTime() < Date.now()}
+        />
       )}
-      {order.status === "RETURNED" && <SettlementSection order={order} />}
-      {order.status === "CANCELLED" && <CancelledDepositSection order={order} />}
+      {order.status === "RETURNED" && <SettlementSection order={order} from={from} />}
+      {order.status === "CANCELLED" && <CancelledDepositSection order={order} from={from} />}
 
       {canCancel && (
         <EventForm
           orderId={order.id}
+          from={from}
           action={cancelRentalAction}
           submitLabel="Hủy đơn"
         />
@@ -65,13 +76,16 @@ function suggestBookingDeposit(order: RentalOrderDetail): string {
 function BookingDepositForm({
   orderId,
   defaultAmount,
+  from,
 }: {
   orderId: string;
   defaultAmount: string;
+  from?: string;
 }) {
   return (
     <EventForm
       orderId={orderId}
+      from={from}
       action={receiveBookingDepositAction}
       submitLabel="Nhận cọc giữ chỗ"
     >
@@ -89,10 +103,11 @@ function BookingDepositForm({
   );
 }
 
-function StartRentalForm({ orderId }: { orderId: string }) {
+function StartRentalForm({ orderId, from }: { orderId: string; from?: string }) {
   return (
     <EventForm
       orderId={orderId}
+      from={from}
       action={startRentalAction}
       submitLabel="Giao máy"
     >
@@ -128,13 +143,40 @@ function StartRentalForm({ orderId }: { orderId: string }) {
 function ReturnRentalForm({
   orderId,
   branches,
+  overdue,
+  from,
 }: {
   orderId: string;
   branches: Branch[];
+  overdue: boolean;
+  from?: string;
+}) {
+  return (
+    <>
+      {overdue && (
+        <p className="text-sm text-amber-700">
+          Đơn đã quá hạn trả. Nếu khách đã trả máy từ trước, hãy nhập đúng thời điểm trả thực tế
+          (không để mặc định là bây giờ) để không chiếm lịch của các đơn sau.
+        </p>
+      )}
+      <ReturnRentalFormFields orderId={orderId} branches={branches} from={from} />
+    </>
+  );
+}
+
+function ReturnRentalFormFields({
+  orderId,
+  branches,
+  from,
+}: {
+  orderId: string;
+  branches: Branch[];
+  from?: string;
 }) {
   return (
     <EventForm
       orderId={orderId}
+      from={from}
       action={returnRentalAction}
       submitLabel="Nhận trả máy"
     >
@@ -147,12 +189,21 @@ function ReturnRentalForm({
           ))}
         </select>
       </InlineField>
+      <InlineField label="Thời điểm trả">
+        <input
+          required
+          name="returnedAt"
+          type="datetime-local"
+          defaultValue={toVnDateTimeLocal(new Date())}
+          className={INLINE_INPUT_CLASS}
+        />
+      </InlineField>
     </EventForm>
   );
 }
 
 /** Các form xử lý (hoàn/giữ) từng khoản cọc chưa giải quyết của đơn. */
-function DepositResolutionForms({ order }: { order: RentalOrderDetail }) {
+function DepositResolutionForms({ order, from }: { order: RentalOrderDetail; from?: string }) {
   const unresolvedDeposits = order.deposits.filter(
     (deposit) => !deposit.resolvedAt
   );
@@ -162,6 +213,7 @@ function DepositResolutionForms({ order }: { order: RentalOrderDetail }) {
       {unresolvedDeposits.map((deposit) => (
         <EventForm
           key={deposit.id}
+          from={from}
           orderId={order.id}
           action={resolveDepositAction}
           submitLabel="Xử lý cọc"
@@ -201,7 +253,7 @@ function DepositResolutionForms({ order }: { order: RentalOrderDetail }) {
 }
 
 /** Đơn đã hủy nhưng còn cọc chưa xử lý (thường là cọc giữ chỗ): cho hoàn/giữ cọc. */
-function CancelledDepositSection({ order }: { order: RentalOrderDetail }) {
+function CancelledDepositSection({ order, from }: { order: RentalOrderDetail; from?: string }) {
   if (order.deposits.every((deposit) => deposit.resolvedAt)) return null;
 
   return (
@@ -209,18 +261,19 @@ function CancelledDepositSection({ order }: { order: RentalOrderDetail }) {
       <p className="text-sm text-ink/70">
         Đơn đã hủy — hãy hoàn hoặc giữ lại các khoản cọc đã nhận.
       </p>
-      <DepositResolutionForms order={order} />
+      <DepositResolutionForms order={order} from={from} />
     </div>
   );
 }
 
 /** Sau khi trả máy: xử lý từng khoản cọc chưa giải quyết, rồi hoàn tất đơn. */
-function SettlementSection({ order }: { order: RentalOrderDetail }) {
+function SettlementSection({ order, from }: { order: RentalOrderDetail; from?: string }) {
   return (
     <>
-      <DepositResolutionForms order={order} />
+      <DepositResolutionForms order={order} from={from} />
       <EventForm
         orderId={order.id}
+        from={from}
         action={completeRentalAction}
         submitLabel="Hoàn tất đơn"
       />

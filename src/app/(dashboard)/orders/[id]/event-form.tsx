@@ -10,16 +10,20 @@ export function EventForm({
   orderId,
   action,
   submitLabel,
+  from,
   children,
 }: {
   orderId: string;
   action: (formData: FormData) => Promise<void>;
   submitLabel: string;
+  /** Đơn đang xử lý dở (giữ nguyên qua các thao tác để nút Quay lại trở về đơn đó). */
+  from?: string;
   children?: ReactNode;
 }) {
   return (
     <form action={action} className="flex flex-wrap items-end gap-3">
       <input type="hidden" name="orderId" value={orderId} />
+      {from && <input type="hidden" name="from" value={from} />}
       {children}
       <button className="rounded bg-accent px-3 py-2 text-sm text-paper">
         {submitLabel}
