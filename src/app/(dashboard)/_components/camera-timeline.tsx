@@ -2,6 +2,7 @@ import Link from "next/link";
 import { addDays, formatVnDateTime, vnDateKey, VN_TIME_ZONE } from "@/lib/datetime";
 import { buildBranchColorMap, type BranchColor } from "@/lib/branch-colors";
 import { ORDER_STATUS_LABEL } from "@/lib/labels";
+import { BookingBar } from "./booking-bar";
 import {
   countLanes,
   DAYS_IN_WEEK,
@@ -140,7 +141,7 @@ function CameraRow({
       ))}
 
       {bars?.map((bar) => (
-        <BookingBar
+        <BarItem
           key={`${bar.booking.order.id}-${bar.lane}`}
           bar={bar}
           camera={camera}
@@ -152,7 +153,7 @@ function CameraRow({
   );
 }
 
-function BookingBar({
+function BarItem({
   bar,
   camera,
   color,
@@ -167,10 +168,17 @@ function BookingBar({
   const { order } = booking;
   const wrongBranch = camera.branchId !== order.branchId;
 
+  const lines = buildDetailLines(booking, now);
+  const warningLine = wrongBranch ? WRONG_BRANCH_MESSAGE : null;
+  const overdue = isOverdue(booking, now);
+
   return (
-    <Link
+    <BookingBar
       href={`/orders/${order.id}`}
-      title={buildTooltip(booking, wrongBranch, now)}
+      title={[...lines.slice(0, 2), ...(warningLine ? [`⚠ ${warningLine}`] : []), ...lines.slice(2)].join("\n")}
+      detailLines={lines.slice(1)}
+      modalTitle={`${order.orderCode} — ${ORDER_STATUS_LABEL[order.status]}${overdue ? " (trễ hạn trả)" : ""}`}
+      warningLine={warningLine}
       className={`z-10 m-0.5 flex items-center gap-1 overflow-hidden border px-2 py-1 text-xs hover:brightness-95 ${
         continuesBefore ? "rounded-l-none border-l-0" : "rounded-l"
       } ${continuesAfter ? "rounded-r-none border-r-0" : "rounded-r"}`}
@@ -188,7 +196,7 @@ function BookingBar({
         {buildLabel(booking)}
         {continuesAfter && " ▶"}
       </span>
-    </Link>
+    </BookingBar>
   );
 }
 
@@ -219,13 +227,23 @@ function buildLabel({ order }: TimelineBookingRow): string {
   return notes ? `${name} · ${notes}` : name;
 }
 
-function buildTooltip(booking: TimelineBookingRow, wrongBranch: boolean, now: Date): string {
+const WRONG_BRANCH_MESSAGE = "Máy không thuộc cơ sở của đơn này";
+
+function isOverdue(booking: TimelineBookingRow, now: Date): boolean {
+  return booking.order.status === "RENTING" && booking.returnDueAt.getTime() < now.getTime();
+}
+
+/**
+ * Các dòng thông tin của một đơn (dùng cho tooltip khi rê chuột và hộp thoại khi nhấn giữ).
+ * Dòng đầu là tiêu đề (mã đơn — trạng thái), tiếp theo là cơ sở rồi đến chi tiết.
+ * Cảnh báo sai cơ sở được thêm riêng ở nơi hiển thị.
+ */
+function buildDetailLines(booking: TimelineBookingRow, now: Date): string[] {
   const { order } = booking;
-  const overdue = order.status === "RENTING" && booking.returnDueAt.getTime() < now.getTime();
+  const overdue = isOverdue(booking, now);
   return [
     `${order.orderCode} — ${ORDER_STATUS_LABEL[order.status]}${overdue ? " (trễ hạn trả)" : ""}`,
     `Cơ sở: ${order.branch.name}`,
-    wrongBranch ? "⚠ Máy không thuộc cơ sở của đơn này" : null,
     buildLabel(booking),
     `Nhận: ${formatVnDateTime(booking.start)}`,
     `Hạn trả: ${formatVnDateTime(booking.returnDueAt)}`,
@@ -233,9 +251,7 @@ function buildTooltip(booking: TimelineBookingRow, wrongBranch: boolean, now: Da
       ? `Đã trả: ${formatVnDateTime(booking.end)}`
       : null,
     `${booking.rentalDays} ngày`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  ].filter((line): line is string => line !== null);
 }
 
 function formatDayMonthYear(date: Date): string {
