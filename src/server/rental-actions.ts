@@ -8,7 +8,10 @@ import {
   redirectWithNotice,
 } from "@/server/form-action";
 import { readOrderAdjustments } from "@/server/order-adjustments";
-import { SECURITY_DEPOSIT_KINDS } from "@/server/services/deposit.service";
+import {
+  ITEM_DEPOSIT_DECISIONS,
+  SECURITY_DEPOSIT_KINDS,
+} from "@/server/services/deposit.service";
 import {
   cancelRental,
   completeRental,
@@ -166,6 +169,11 @@ export async function resolveDepositAction(formData: FormData) {
       refunded: form.vndOrZero("refunded", "Số tiền hoàn"),
       forfeited: form.vndOrZero("forfeited", "Số tiền giữ lại"),
       note: form.text("resolutionNote"),
+      // Chỉ cọc tài sản có lựa chọn này; cọc tiền không gửi trường này.
+      itemDecision:
+        form.text("itemDecision") === null
+          ? undefined
+          : form.oneOf("itemDecision", "Hoàn hoặc giữ tài sản", ITEM_DEPOSIT_DECISIONS),
     })
   );
 }

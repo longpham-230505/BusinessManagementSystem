@@ -13,6 +13,7 @@ import { PAYMENT_METHODS } from "@/server/services/order-payment.service";
 import { SALES_STATUSES } from "@/server/services/sales-order.service";
 import { cancelSalesOrderAction, changeSalesOrderStatusAction } from "@/server/sales-order-actions";
 import { EventForm, INLINE_INPUT_CLASS, InlineField } from "./event-form";
+import { CancelOrderButton } from "./cancel-order-button";
 import { OrderTotalsCard } from "./order-totals-card";
 
 type Consumption = {
@@ -67,10 +68,12 @@ export async function SalesOrderView({ id, flash }: { id: string; flash: FlashSe
         <section className="space-y-4 rounded border border-line bg-white p-5">
           <h2 className="font-medium">Thao tác</h2>
           <StatusForm orderId={order.id} currentStatus={order.status} />
-          <EventForm
-            orderId={order.id}
+          <CancelOrderButton
             action={cancelSalesOrderAction}
-            submitLabel="Hủy đơn (trả phim về kho)"
+            orderId={order.id}
+            orderCode={order.orderCode}
+            label="Hủy đơn (trả phim về kho)"
+            consequence="Phim đã phân bổ cho đơn sẽ được trả về kho."
           />
         </section>
       )}

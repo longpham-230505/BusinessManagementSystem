@@ -4,6 +4,7 @@ import {
   PaymentType,
   Prisma,
 } from "@prisma/client";
+import { formatVnd } from "@/lib/money";
 import { BusinessRuleError } from "@/server/errors";
 import type { Db } from "@/server/services/types";
 
@@ -15,6 +16,14 @@ export const SECURITY_DEPOSIT_KINDS = [
 ] as const;
 
 export type SecurityDepositKind = (typeof SECURITY_DEPOSIT_KINDS)[number];
+
+export const ITEM_DEPOSIT_DECISIONS = ["RETURN", "KEEP"] as const;
+export type ItemDepositDecision = (typeof ITEM_DEPOSIT_DECISIONS)[number];
+
+/** Khoản cọc còn phải xử lý: chưa xử lý và thực sự có cọc ("Không cọc" không cần xử lý). */
+export function isDepositPending(deposit: { kind: DepositKind; resolvedAt: Date | null }): boolean {
+  return !deposit.resolvedAt && deposit.kind !== DepositKind.SECURITY_NONE;
+}
 
 type PaymentRecord = {
   orderId: string;
@@ -130,9 +139,11 @@ export async function settleDeposit(
     forfeited: Prisma.Decimal;
     note: string | null;
     settledAt: Date;
+    /** Chỉ dùng cho cọc tài sản: hoàn lại tài sản hay giữ lại. Bỏ qua số tiền hoàn/giữ. */
+    itemDecision?: ItemDepositDecision;
   }
 ) {
-  const { orderId, depositId, refunded, forfeited, note, settledAt } = input;
+  const { orderId, depositId, refunded, forfeited, note, settledAt, itemDecision } = input;
 
   const deposit = await db.deposit.findFirst({
     where: { id: depositId, orderId },
@@ -141,6 +152,30 @@ export async function settleDeposit(
     throw new BusinessRuleError("Không tìm thấy khoản cọc của đơn.");
   if (deposit.resolvedAt) {
     throw new BusinessRuleError("Khoản cọc này đã được xử lý trước đó.");
+  }
+
+  if (deposit.kind === DepositKind.SECURITY_ITEM) {
+    // Cọc tài sản không có tiền: chỉ ghi nhận trả lại tài sản hay giữ lại.
+    if (!itemDecision) {
+      throw new BusinessRuleError("Hãy chọn hoàn hoặc giữ tài sản cọc.");
+    }
+    await db.deposit.update({
+      where: { id: depositId },
+      data: {
+        amountRefunded: 0,
+        amountForfeited: 0,
+        itemReturnedAt: itemDecision === "RETURN" ? settledAt : null,
+        resolutionNote: note,
+        resolvedAt: settledAt,
+      },
+    });
+    return;
+  }
+
+  if (refunded.gt(deposit.amountReceived)) {
+    throw new BusinessRuleError(
+      `Số tiền hoàn không được lớn hơn khoản cọc đã nhận (${formatVnd(deposit.amountReceived)}).`
+    );
   }
   if (refunded.add(forfeited).gt(deposit.amountReceived)) {
     throw new BusinessRuleError(

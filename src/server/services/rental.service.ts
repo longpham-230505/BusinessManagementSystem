@@ -9,8 +9,10 @@ import { prisma } from "@/server/db";
 import { BusinessRuleError } from "@/server/errors";
 import {
   recordBookingDeposit,
+  isDepositPending,
   recordSecurityDeposit,
   settleDeposit,
+  type ItemDepositDecision,
   type SecurityDepositKind,
 } from "@/server/services/deposit.service";
 import { generateOrderCode, withOrderCodeRetry } from "@/server/services/order-code";
@@ -495,6 +497,7 @@ export async function resolveRentalDeposit(input: {
   refunded: Prisma.Decimal;
   forfeited: Prisma.Decimal;
   note: string | null;
+  itemDecision?: ItemDepositDecision;
   at?: Date;
 }) {
   const { orderId, at = new Date(), ...settlement } = input;
@@ -509,17 +512,21 @@ export async function resolveRentalDeposit(input: {
 export async function completeRental(input: { orderId: string; at?: Date }) {
   const { orderId, at = new Date() } = input;
 
-  await prisma.$transaction((db) =>
-    transitionOrder(
-      db,
-      orderId,
-      [OrderStatus.RETURNED],
-      OrderStatus.COMPLETED,
-      {
-        completedAt: at,
-      }
-    )
-  );
+  await prisma.$transaction(async (db) => {
+    await transitionOrder(db, orderId, [OrderStatus.RETURNED], OrderStatus.COMPLETED, {
+      completedAt: at,
+    });
+    const deposits = await db.deposit.findMany({
+      where: { orderId },
+      select: { kind: true, resolvedAt: true },
+    });
+    const pending = deposits.filter(isDepositPending).length;
+    if (pending > 0) {
+      throw new BusinessRuleError(
+        `Còn ${pending} khoản cọc chưa xử lý. Hãy xử lý (hoàn hoặc giữ) trước khi hoàn tất đơn.`
+      );
+    }
+  });
 }
 
 /** Hủy đơn và nhả lịch của các máy (để đơn khác có thể thuê lại). */

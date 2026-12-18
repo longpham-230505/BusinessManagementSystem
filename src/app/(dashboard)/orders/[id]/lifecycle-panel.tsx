@@ -11,7 +11,10 @@ import {
   startRentalAction,
 } from "@/server/rental-actions";
 import type { RentalOrderDetail } from "@/server/queries/rental-orders.queries";
+import { isDepositPending } from "@/server/services/deposit.service";
 import { sumBookingDeposits } from "@/server/services/order-totals";
+import { CancelOrderButton } from "./cancel-order-button";
+import { CompleteOrderButton } from "./complete-order-button";
 import { EventForm, INLINE_INPUT_CLASS, InlineField } from "./event-form";
 
 const FINISHED_STATUSES: OrderStatus[] = ["COMPLETED", "CANCELLED"];
@@ -55,11 +58,12 @@ export function LifecyclePanel({
       {order.status === "CANCELLED" && <CancelledDepositSection order={order} from={from} />}
 
       {canCancel && (
-        <EventForm
+        <CancelOrderButton
+          action={cancelRentalAction}
           orderId={order.id}
           from={from}
-          action={cancelRentalAction}
-          submitLabel="Hủy đơn"
+          orderCode={order.orderCode}
+          consequence="Lịch giữ máy của đơn sẽ được nhả để đơn khác có thể thuê."
         />
       )}
     </section>
@@ -204,9 +208,7 @@ function ReturnRentalFormFields({
 
 /** Các form xử lý (hoàn/giữ) từng khoản cọc chưa giải quyết của đơn. */
 function DepositResolutionForms({ order, from }: { order: RentalOrderDetail; from?: string }) {
-  const unresolvedDeposits = order.deposits.filter(
-    (deposit) => !deposit.resolvedAt
-  );
+  const unresolvedDeposits = order.deposits.filter(isDepositPending);
 
   return (
     <div className="space-y-2">
@@ -219,28 +221,49 @@ function DepositResolutionForms({ order, from }: { order: RentalOrderDetail; fro
           submitLabel="Xử lý cọc"
         >
           <input type="hidden" name="depositId" value={deposit.id} />
-          <span className="text-sm">
-            {DEPOSIT_KIND_LABEL[deposit.kind]}: đã nhận{" "}
-            {formatVnd(deposit.amountReceived)}
-          </span>
-          <InlineField label="Hoàn">
-            <input
-              name="refunded"
-              type="number"
-              min="0"
-              defaultValue="0"
-              className={`${INLINE_INPUT_CLASS} w-24`}
-            />
-          </InlineField>
-          <InlineField label="Giữ">
-            <input
-              name="forfeited"
-              type="number"
-              min="0"
-              defaultValue="0"
-              className={`${INLINE_INPUT_CLASS} w-24`}
-            />
-          </InlineField>
+          {deposit.kind === "SECURITY_ITEM" ? (
+            <>
+              <span className="text-sm">
+                {DEPOSIT_KIND_LABEL[deposit.kind]}: {deposit.itemDescription}
+              </span>
+              {/* Radio cùng tên: luôn có đúng một lựa chọn, mặc định là Hoàn. */}
+              <label className="flex items-center gap-1.5 text-sm">
+                <input type="radio" name="itemDecision" value="RETURN" defaultChecked />
+                Hoàn
+              </label>
+              <label className="flex items-center gap-1.5 text-sm">
+                <input type="radio" name="itemDecision" value="KEEP" />
+                Giữ
+              </label>
+            </>
+          ) : (
+            <>
+              <span className="text-sm">
+                {DEPOSIT_KIND_LABEL[deposit.kind]}: đã nhận{" "}
+                {formatVnd(deposit.amountReceived)}
+              </span>
+              <InlineField label="Hoàn">
+                <input
+                  name="refunded"
+                  type="number"
+                  min="0"
+                  max={deposit.amountReceived.toString()}
+                  defaultValue={deposit.amountReceived.toString()}
+                  className={`${INLINE_INPUT_CLASS} w-28`}
+                />
+              </InlineField>
+              <InlineField label="Giữ">
+                <input
+                  name="forfeited"
+                  type="number"
+                  min="0"
+                  max={deposit.amountReceived.toString()}
+                  defaultValue="0"
+                  className={`${INLINE_INPUT_CLASS} w-28`}
+                />
+              </InlineField>
+            </>
+          )}
           <input
             name="resolutionNote"
             placeholder="Lý do"
@@ -254,7 +277,7 @@ function DepositResolutionForms({ order, from }: { order: RentalOrderDetail; fro
 
 /** Đơn đã hủy nhưng còn cọc chưa xử lý (thường là cọc giữ chỗ): cho hoàn/giữ cọc. */
 function CancelledDepositSection({ order, from }: { order: RentalOrderDetail; from?: string }) {
-  if (order.deposits.every((deposit) => deposit.resolvedAt)) return null;
+  if (!order.deposits.some(isDepositPending)) return null;
 
   return (
     <div className="space-y-2">
@@ -271,11 +294,11 @@ function SettlementSection({ order, from }: { order: RentalOrderDetail; from?: s
   return (
     <>
       <DepositResolutionForms order={order} from={from} />
-      <EventForm
+      <CompleteOrderButton
+        action={completeRentalAction}
         orderId={order.id}
         from={from}
-        action={completeRentalAction}
-        submitLabel="Hoàn tất đơn"
+        unresolvedCount={order.deposits.filter(isDepositPending).length}
       />
     </>
   );
