@@ -75,7 +75,7 @@ export default async function DashboardPage({
 function Legend({
   branches,
 }: {
-  branches: { id: string; name: string; createdAt: Date; deletedAt: Date | null }[];
+  branches: { id: string; name: string; color: string | null; createdAt: Date; deletedAt: Date | null }[];
 }) {
   const colors = buildBranchColorMap(branches);
   return (

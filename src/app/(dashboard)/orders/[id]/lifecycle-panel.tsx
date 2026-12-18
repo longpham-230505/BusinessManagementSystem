@@ -1,4 +1,5 @@
 import type { OrderStatus } from "@prisma/client";
+import { toVnDateTimeLocal } from "@/lib/datetime";
 import { DEPOSIT_KIND_LABEL } from "@/lib/labels";
 import { formatVnd } from "@/lib/money";
 import {
@@ -10,7 +11,10 @@ import {
   startRentalAction,
 } from "@/server/rental-actions";
 import type { RentalOrderDetail } from "@/server/queries/rental-orders.queries";
+import { isDepositPending } from "@/server/services/deposit.service";
 import { sumBookingDeposits } from "@/server/services/order-totals";
+import { CancelOrderButton } from "./cancel-order-button";
+import { CompleteOrderButton } from "./complete-order-button";
 import { EventForm, INLINE_INPUT_CLASS, InlineField } from "./event-form";
 
 const FINISHED_STATUSES: OrderStatus[] = ["COMPLETED", "CANCELLED"];
@@ -21,9 +25,12 @@ type Branch = { id: string; name: string };
 export function LifecyclePanel({
   order,
   branches,
+  from,
 }: {
   order: RentalOrderDetail;
   branches: Branch[];
+  /** Đơn đang xử lý dở (nếu mở đơn này từ thông báo lỗi của đơn khác). */
+  from?: string;
 }) {
   const canCancel = !FINISHED_STATUSES.includes(order.status);
 
@@ -33,22 +40,30 @@ export function LifecyclePanel({
 
       {order.status === "PENDING_BOOKING_DEPOSIT" && (
         <BookingDepositForm
+          from={from}
           orderId={order.id}
           defaultAmount={suggestBookingDeposit(order)}
         />
       )}
-      {order.status === "BOOKED" && <StartRentalForm orderId={order.id} />}
+      {order.status === "BOOKED" && <StartRentalForm orderId={order.id} from={from} />}
       {order.status === "RENTING" && (
-        <ReturnRentalForm orderId={order.id} branches={branches} />
+        <ReturnRentalForm
+          from={from}
+          orderId={order.id}
+          branches={branches}
+          overdue={!!order.rentalDetail && order.rentalDetail.returnDueAt.getTime() < Date.now()}
+        />
       )}
-      {order.status === "RETURNED" && <SettlementSection order={order} />}
-      {order.status === "CANCELLED" && <CancelledDepositSection order={order} />}
+      {order.status === "RETURNED" && <SettlementSection order={order} from={from} />}
+      {order.status === "CANCELLED" && <CancelledDepositSection order={order} from={from} />}
 
       {canCancel && (
-        <EventForm
-          orderId={order.id}
+        <CancelOrderButton
           action={cancelRentalAction}
-          submitLabel="Hủy đơn"
+          orderId={order.id}
+          from={from}
+          orderCode={order.orderCode}
+          consequence="Lịch giữ máy của đơn sẽ được nhả để đơn khác có thể thuê."
         />
       )}
     </section>
@@ -65,13 +80,16 @@ function suggestBookingDeposit(order: RentalOrderDetail): string {
 function BookingDepositForm({
   orderId,
   defaultAmount,
+  from,
 }: {
   orderId: string;
   defaultAmount: string;
+  from?: string;
 }) {
   return (
     <EventForm
       orderId={orderId}
+      from={from}
       action={receiveBookingDepositAction}
       submitLabel="Nhận cọc giữ chỗ"
     >
@@ -89,10 +107,11 @@ function BookingDepositForm({
   );
 }
 
-function StartRentalForm({ orderId }: { orderId: string }) {
+function StartRentalForm({ orderId, from }: { orderId: string; from?: string }) {
   return (
     <EventForm
       orderId={orderId}
+      from={from}
       action={startRentalAction}
       submitLabel="Giao máy"
     >
@@ -128,13 +147,40 @@ function StartRentalForm({ orderId }: { orderId: string }) {
 function ReturnRentalForm({
   orderId,
   branches,
+  overdue,
+  from,
 }: {
   orderId: string;
   branches: Branch[];
+  overdue: boolean;
+  from?: string;
+}) {
+  return (
+    <>
+      {overdue && (
+        <p className="text-sm text-amber-700">
+          Đơn đã quá hạn trả. Nếu khách đã trả máy từ trước, hãy nhập đúng thời điểm trả thực tế
+          (không để mặc định là bây giờ) để không chiếm lịch của các đơn sau.
+        </p>
+      )}
+      <ReturnRentalFormFields orderId={orderId} branches={branches} from={from} />
+    </>
+  );
+}
+
+function ReturnRentalFormFields({
+  orderId,
+  branches,
+  from,
+}: {
+  orderId: string;
+  branches: Branch[];
+  from?: string;
 }) {
   return (
     <EventForm
       orderId={orderId}
+      from={from}
       action={returnRentalAction}
       submitLabel="Nhận trả máy"
     >
@@ -147,48 +193,77 @@ function ReturnRentalForm({
           ))}
         </select>
       </InlineField>
+      <InlineField label="Thời điểm trả">
+        <input
+          required
+          name="returnedAt"
+          type="datetime-local"
+          defaultValue={toVnDateTimeLocal(new Date())}
+          className={INLINE_INPUT_CLASS}
+        />
+      </InlineField>
     </EventForm>
   );
 }
 
 /** Các form xử lý (hoàn/giữ) từng khoản cọc chưa giải quyết của đơn. */
-function DepositResolutionForms({ order }: { order: RentalOrderDetail }) {
-  const unresolvedDeposits = order.deposits.filter(
-    (deposit) => !deposit.resolvedAt
-  );
+function DepositResolutionForms({ order, from }: { order: RentalOrderDetail; from?: string }) {
+  const unresolvedDeposits = order.deposits.filter(isDepositPending);
 
   return (
     <div className="space-y-2">
       {unresolvedDeposits.map((deposit) => (
         <EventForm
           key={deposit.id}
+          from={from}
           orderId={order.id}
           action={resolveDepositAction}
           submitLabel="Xử lý cọc"
         >
           <input type="hidden" name="depositId" value={deposit.id} />
-          <span className="text-sm">
-            {DEPOSIT_KIND_LABEL[deposit.kind]}: đã nhận{" "}
-            {formatVnd(deposit.amountReceived)}
-          </span>
-          <InlineField label="Hoàn">
-            <input
-              name="refunded"
-              type="number"
-              min="0"
-              defaultValue="0"
-              className={`${INLINE_INPUT_CLASS} w-24`}
-            />
-          </InlineField>
-          <InlineField label="Giữ">
-            <input
-              name="forfeited"
-              type="number"
-              min="0"
-              defaultValue="0"
-              className={`${INLINE_INPUT_CLASS} w-24`}
-            />
-          </InlineField>
+          {deposit.kind === "SECURITY_ITEM" ? (
+            <>
+              <span className="text-sm">
+                {DEPOSIT_KIND_LABEL[deposit.kind]}: {deposit.itemDescription}
+              </span>
+              {/* Radio cùng tên: luôn có đúng một lựa chọn, mặc định là Hoàn. */}
+              <label className="flex items-center gap-1.5 text-sm">
+                <input type="radio" name="itemDecision" value="RETURN" defaultChecked />
+                Hoàn
+              </label>
+              <label className="flex items-center gap-1.5 text-sm">
+                <input type="radio" name="itemDecision" value="KEEP" />
+                Giữ
+              </label>
+            </>
+          ) : (
+            <>
+              <span className="text-sm">
+                {DEPOSIT_KIND_LABEL[deposit.kind]}: đã nhận{" "}
+                {formatVnd(deposit.amountReceived)}
+              </span>
+              <InlineField label="Hoàn">
+                <input
+                  name="refunded"
+                  type="number"
+                  min="0"
+                  max={deposit.amountReceived.toString()}
+                  defaultValue={deposit.amountReceived.toString()}
+                  className={`${INLINE_INPUT_CLASS} w-28`}
+                />
+              </InlineField>
+              <InlineField label="Giữ">
+                <input
+                  name="forfeited"
+                  type="number"
+                  min="0"
+                  max={deposit.amountReceived.toString()}
+                  defaultValue="0"
+                  className={`${INLINE_INPUT_CLASS} w-28`}
+                />
+              </InlineField>
+            </>
+          )}
           <input
             name="resolutionNote"
             placeholder="Lý do"
@@ -201,28 +276,29 @@ function DepositResolutionForms({ order }: { order: RentalOrderDetail }) {
 }
 
 /** Đơn đã hủy nhưng còn cọc chưa xử lý (thường là cọc giữ chỗ): cho hoàn/giữ cọc. */
-function CancelledDepositSection({ order }: { order: RentalOrderDetail }) {
-  if (order.deposits.every((deposit) => deposit.resolvedAt)) return null;
+function CancelledDepositSection({ order, from }: { order: RentalOrderDetail; from?: string }) {
+  if (!order.deposits.some(isDepositPending)) return null;
 
   return (
     <div className="space-y-2">
       <p className="text-sm text-ink/70">
         Đơn đã hủy — hãy hoàn hoặc giữ lại các khoản cọc đã nhận.
       </p>
-      <DepositResolutionForms order={order} />
+      <DepositResolutionForms order={order} from={from} />
     </div>
   );
 }
 
 /** Sau khi trả máy: xử lý từng khoản cọc chưa giải quyết, rồi hoàn tất đơn. */
-function SettlementSection({ order }: { order: RentalOrderDetail }) {
+function SettlementSection({ order, from }: { order: RentalOrderDetail; from?: string }) {
   return (
     <>
-      <DepositResolutionForms order={order} />
-      <EventForm
-        orderId={order.id}
+      <DepositResolutionForms order={order} from={from} />
+      <CompleteOrderButton
         action={completeRentalAction}
-        submitLabel="Hoàn tất đơn"
+        orderId={order.id}
+        from={from}
+        unresolvedCount={order.deposits.filter(isDepositPending).length}
       />
     </>
   );

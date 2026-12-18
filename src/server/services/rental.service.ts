@@ -9,13 +9,17 @@ import { prisma } from "@/server/db";
 import { BusinessRuleError } from "@/server/errors";
 import {
   recordBookingDeposit,
+  isDepositPending,
   recordSecurityDeposit,
   settleDeposit,
+  type ItemDepositDecision,
   type SecurityDepositKind,
 } from "@/server/services/deposit.service";
 import { generateOrderCode, withOrderCodeRetry } from "@/server/services/order-code";
 import {
+  assertCamerasNotOut,
   assertNoRentalConflicts,
+  assertReturnTimeFree,
   loadCamerasForRental,
   loadRentableCameras,
   type RentableCamera,
@@ -379,6 +383,8 @@ export async function startRental(input: {
       [OrderStatus.BOOKED],
       OrderStatus.RENTING
     );
+    // Máy còn ở chỗ khách ở đơn khác (chưa nhận trả) thì chưa giao tiếp được.
+    await assertCamerasNotOut(db, orderId);
     await recordSecurityDeposit(db, {
       orderId,
       kind: input.securityDepositKind,
@@ -394,7 +400,9 @@ export async function startRental(input: {
 }
 
 /**
- * Nhận máy trả: RENTING → RETURNED.
+ * Nhận máy trả: RENTING → RETURNED. `at` là thời điểm khách trả máy thực tế (mặc định:
+ * bây giờ); nhập sớm hơn khi quên bấm trả đúng lúc, để không kéo dài lịch giữ máy
+ * chồng lên các đơn thuê sau đó.
  * Máy được trả về cơ sở khác cơ sở hiện tại sẽ tự động ghi CameraMovement
  * và cập nhật cơ sở của máy.
  */
@@ -406,6 +414,7 @@ export async function returnRental(input: {
   const { orderId, returnBranchId, at = new Date() } = input;
 
   await prisma.$transaction(async (db) => {
+    await assertReturnTimeValid(db, orderId, at);
     await transitionOrder(
       db,
       orderId,
@@ -418,6 +427,34 @@ export async function returnRental(input: {
     });
     await moveCamerasToBranch(db, orderId, returnBranchId, at);
   });
+}
+
+/** Thời điểm trả phải sau giờ nhận máy, không ở tương lai và không đè lên đơn khác của cùng máy. */
+async function assertReturnTimeValid(db: Db, orderId: string, returnedAt: Date) {
+  // Cho phép lệch nhẹ đồng hồ giữa trình duyệt và server.
+  if (returnedAt.getTime() > Date.now() + 5 * 60 * 1000) {
+    throw new BusinessRuleError("Thời điểm trả máy không được ở tương lai.");
+  }
+  const order = await db.order.findFirst({
+    where: { id: orderId, orderType: OrderType.RENTAL, deletedAt: null, status: OrderStatus.RENTING },
+    select: {
+      rentalDetail: { select: { pickupAt: true } },
+      rentalItems: { select: { cameraInstanceId: true } },
+    },
+  });
+  // Đơn không tồn tại / sai trạng thái: để `transitionOrder` báo lỗi phù hợp.
+  if (!order?.rentalDetail) return;
+
+  const { pickupAt } = order.rentalDetail;
+  if (returnedAt.getTime() <= pickupAt.getTime()) {
+    throw new BusinessRuleError("Thời điểm trả máy phải sau thời điểm nhận máy.");
+  }
+  await assertReturnTimeFree(
+    db,
+    orderId,
+    order.rentalItems.map((item) => item.cameraInstanceId),
+    { pickupAt, returnedAt }
+  );
 }
 
 async function moveCamerasToBranch(
@@ -460,6 +497,7 @@ export async function resolveRentalDeposit(input: {
   refunded: Prisma.Decimal;
   forfeited: Prisma.Decimal;
   note: string | null;
+  itemDecision?: ItemDepositDecision;
   at?: Date;
 }) {
   const { orderId, at = new Date(), ...settlement } = input;
@@ -474,17 +512,21 @@ export async function resolveRentalDeposit(input: {
 export async function completeRental(input: { orderId: string; at?: Date }) {
   const { orderId, at = new Date() } = input;
 
-  await prisma.$transaction((db) =>
-    transitionOrder(
-      db,
-      orderId,
-      [OrderStatus.RETURNED],
-      OrderStatus.COMPLETED,
-      {
-        completedAt: at,
-      }
-    )
-  );
+  await prisma.$transaction(async (db) => {
+    await transitionOrder(db, orderId, [OrderStatus.RETURNED], OrderStatus.COMPLETED, {
+      completedAt: at,
+    });
+    const deposits = await db.deposit.findMany({
+      where: { orderId },
+      select: { kind: true, resolvedAt: true },
+    });
+    const pending = deposits.filter(isDepositPending).length;
+    if (pending > 0) {
+      throw new BusinessRuleError(
+        `Còn ${pending} khoản cọc chưa xử lý. Hãy xử lý (hoàn hoặc giữ) trước khi hoàn tất đơn.`
+      );
+    }
+  });
 }
 
 /** Hủy đơn và nhả lịch của các máy (để đơn khác có thể thuê lại). */

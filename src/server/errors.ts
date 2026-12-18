@@ -1,11 +1,20 @@
 import { Prisma } from "@prisma/client";
 
+export type RelatedOrder = { orderId: string; orderCode: string };
+
 /**
  * Lỗi nghiệp vụ hoặc dữ liệu nhập sai.
  * `message` được viết cho người dùng cuối nên an toàn để hiển thị trực tiếp.
  */
 export class BusinessRuleError extends Error {
-  constructor(message: string) {
+  /**
+   * Đơn liên quan đến lỗi (nếu có): giao diện biến mã đơn trong thông báo thành đường dẫn
+   * để người dùng mở đơn đó xử lý. `orderCode` phải xuất hiện nguyên văn trong `message`.
+   */
+  constructor(
+    message: string,
+    readonly relatedOrder?: RelatedOrder
+  ) {
     super(message);
     this.name = "BusinessRuleError";
   }
@@ -42,6 +51,11 @@ function isDoubleBookingViolation(error: unknown): boolean {
     (error.message.includes(DOUBLE_BOOKING_CONSTRAINT) ||
       error.message.includes(EXCLUSION_VIOLATION_CODE))
   );
+}
+
+/** Đơn liên quan đến lỗi (nếu lỗi là BusinessRuleError có gắn đơn). */
+export function relatedOrderOf(error: unknown): RelatedOrder | undefined {
+  return error instanceof BusinessRuleError ? error.relatedOrder : undefined;
 }
 
 /**

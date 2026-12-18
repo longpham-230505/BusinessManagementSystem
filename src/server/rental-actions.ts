@@ -8,7 +8,10 @@ import {
   redirectWithNotice,
 } from "@/server/form-action";
 import { readOrderAdjustments } from "@/server/order-adjustments";
-import { SECURITY_DEPOSIT_KINDS } from "@/server/services/deposit.service";
+import {
+  ITEM_DEPOSIT_DECISIONS,
+  SECURITY_DEPOSIT_KINDS,
+} from "@/server/services/deposit.service";
 import {
   cancelRental,
   completeRental,
@@ -107,13 +110,18 @@ async function handleOrderEvent(
 ) {
   const form = new FormReader(formData);
   const detailPath = orderDetailPath(String(formData.get("orderId") ?? ""));
+  // Đơn đang xử lý dở (nếu người dùng mở đơn này từ một thông báo lỗi của đơn khác).
+  const from = form.text("from");
+  const extraQuery: Record<string, string> = from ? { from } : {};
 
   const result = await attempt(() =>
     runEvent(form.requiredText("orderId", "Đơn hàng"), form)
   );
-  if (!result.ok) redirectWithError(detailPath, result.message);
+  if (!result.ok) {
+    redirectWithError(detailPath, result.message, result.relatedOrder, extraQuery);
+  }
 
-  redirectWithNotice(detailPath, successNotice, [ORDERS_PATH]);
+  redirectWithNotice(detailPath, successNotice, [ORDERS_PATH], extraQuery);
 }
 
 export async function receiveBookingDepositAction(formData: FormData) {
@@ -148,6 +156,7 @@ export async function returnRentalAction(formData: FormData) {
     returnRental({
       orderId,
       returnBranchId: form.requiredText("returnBranchId", "Cơ sở nhận máy"),
+      at: form.requiredDateTime("returnedAt", "Thời điểm trả máy"),
     })
   );
 }
@@ -160,6 +169,11 @@ export async function resolveDepositAction(formData: FormData) {
       refunded: form.vndOrZero("refunded", "Số tiền hoàn"),
       forfeited: form.vndOrZero("forfeited", "Số tiền giữ lại"),
       note: form.text("resolutionNote"),
+      // Chỉ cọc tài sản có lựa chọn này; cọc tiền không gửi trường này.
+      itemDecision:
+        form.text("itemDecision") === null
+          ? undefined
+          : form.oneOf("itemDecision", "Hoàn hoặc giữ tài sản", ITEM_DEPOSIT_DECISIONS),
     })
   );
 }

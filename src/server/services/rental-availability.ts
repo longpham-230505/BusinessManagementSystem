@@ -85,16 +85,16 @@ export async function assertNoRentalConflicts(
 }
 
 /**
- * Mã các máy đang có đơn thuê (còn hiệu lực) chồng lấn với `period`.
+ * Các dòng thuê (còn hiệu lực) của `cameraIds` chồng lấn với `period`, kèm mã máy và mã đơn.
  * Đơn đã trả máy tính đến `returnedAt`, chưa trả thì tính đến `returnDueAt`.
  */
-async function findConflictingAssetCodes(
+async function findOverlappingItems(
   db: Db,
   cameraIds: string[],
   { pickupAt, returnDueAt }: RentalPeriod,
   excludeOrderId?: string
-): Promise<string[]> {
-  const overlappingItems = await db.rentalItem.findMany({
+) {
+  return db.rentalItem.findMany({
     where: {
       cameraInstanceId: { in: cameraIds },
       isBlocking: true,
@@ -109,8 +109,74 @@ async function findConflictingAssetCodes(
         },
       },
     },
-    select: { cameraInstance: { select: { assetCode: true } } },
+    select: {
+      cameraInstance: { select: { assetCode: true } },
+      order: { select: { orderCode: true } },
+    },
   });
+}
 
-  return [...new Set(overlappingItems.map((item) => item.cameraInstance.assetCode))];
+async function findConflictingAssetCodes(
+  db: Db,
+  cameraIds: string[],
+  period: RentalPeriod,
+  excludeOrderId?: string
+): Promise<string[]> {
+  const items = await findOverlappingItems(db, cameraIds, period, excludeOrderId);
+  return [...new Set(items.map((item) => item.cameraInstance.assetCode))];
+}
+
+/**
+ * Khi nhận trả máy: thời điểm trả thực tế kéo dài lịch giữ máy của đơn này đến `returnedAt`.
+ * Báo lỗi (nêu rõ mã đơn trùng) nếu khoảng đó chồng lên đơn khác của cùng máy.
+ */
+export async function assertReturnTimeFree(
+  db: Db,
+  orderId: string,
+  cameraIds: string[],
+  period: { pickupAt: Date; returnedAt: Date }
+) {
+  const items = await findOverlappingItems(
+    db,
+    cameraIds,
+    { pickupAt: period.pickupAt, returnDueAt: period.returnedAt },
+    orderId
+  );
+  if (items.length === 0) return;
+
+  const orderCodes = [...new Set(items.map((item) => item.order.orderCode))];
+  throw new BusinessRuleError(
+    `Thời điểm trả máy trùng lịch thuê của đơn ${orderCodes.join(", ")}. ` +
+      "Hãy nhập thời điểm trả thực tế sớm hơn (trước giờ nhận máy của đơn đó)."
+  );
+}
+
+/**
+ * Không cho giao máy nếu máy đang ở chỗ khách ở một đơn khác (đã giao, chưa nhận trả).
+ * Phải nhận trả máy ở đơn đó trước.
+ */
+export async function assertCamerasNotOut(db: Db, orderId: string) {
+  const out = await db.rentalItem.findFirst({
+    where: {
+      isBlocking: true,
+      order: {
+        id: { not: orderId },
+        status: "RENTING",
+        deletedAt: null,
+        rentalDetail: { returnedAt: null },
+      },
+      cameraInstance: { rentalItems: { some: { orderId } } },
+    },
+    select: {
+      cameraInstance: { select: { assetCode: true } },
+      order: { select: { id: true, orderCode: true } },
+    },
+  });
+  if (out) {
+    throw new BusinessRuleError(
+      `Máy ${out.cameraInstance.assetCode} đang được giao cho đơn ${out.order.orderCode} và chưa nhận trả. ` +
+        "Hãy nhận trả máy ở đơn đó trước.",
+      { orderId: out.order.id, orderCode: out.order.orderCode }
+    );
+  }
 }
